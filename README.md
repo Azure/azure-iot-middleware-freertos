@@ -80,7 +80,7 @@ The most relevant sections of the repo are the following:
 
 ### Dependencies
 
-We have dependencies on two libraries under the `/libraries` directory: [Azure IoT SDK for Embedded C](https://github.com/Azure/azure-sdk-for-c) and [coreMQTT](https://github.com/FreeRTOS/coreMQTT). coreMQTT is used as a default MQTT implementation but may be swapped out by following [our porting guide below](#mqtt).
+We have dependencies on two libraries under the `/libraries` directory: [Azure IoT SDK for Embedded C](https://github.com/Azure/azure-sdk-for-c) and [coreMQTT](https://github.com/FreeRTOS/coreMQTT). The Azure SDK for Embedded C repository is archived; `libraries/azure-sdk-for-c` tracks its maintained copy on branch [`deps/azure-sdk-for-c`](https://github.com/Azure/azure-iot-sdk/tree/deps/azure-sdk-for-c) of [Azure/azure-iot-sdk](https://github.com/Azure/azure-iot-sdk). coreMQTT is used as a default MQTT implementation but may be swapped out by following [our porting guide below](#mqtt).
 
 ## Library Architecture
 
@@ -197,7 +197,7 @@ Note that different versions of `uncrustify` can produce differently rendered fi
 
 ### License
 
-Azure IoT middleware for FreeRTOS is licensed under the [MIT](https://github.com/Azure/azure-sdk-for-c/blob/main/LICENSE) license.
+Azure IoT middleware for FreeRTOS is licensed under the [MIT](LICENSE) license.
 
 ## Trademarks
 
