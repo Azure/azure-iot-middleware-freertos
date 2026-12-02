@@ -231,10 +231,12 @@ static void testAzureIoTInit_LogSuccess( void ** ppvState )
 }
 /*-----------------------------------------------------------*/
 
-static void testAzureIoT_Base64HMACCalculateSuccess()
+static void testAzureIoT_Base64HMACCalculateSuccess( void ** ppvState )
 {
     uint8_t ucOutBuffer[ 512 ];
     uint32_t ulOutBufferLength;
+
+    ( void ) ppvState;
 
     assert_int_equal( AzureIoT_Base64HMACCalculate( ulFixedHMAC,
                                                     ucURLEncodedHMACSHA256Key,

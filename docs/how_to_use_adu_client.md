@@ -184,7 +184,7 @@ contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additio
 
 ## License
 
-Azure IoT Middleware for FreeRTOS is licensed under the [MIT](https://github.com/Azure/azure-sdk-for-c/blob/main/LICENSE) license.
+Azure IoT Middleware for FreeRTOS is licensed under the [MIT](../LICENSE) license.
 
 ## Trademarks
 

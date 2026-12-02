@@ -23,7 +23,7 @@ if ! [ -x "$(command -v uncrustify)" ]; then
     git checkout uncrustify-0.67
     mkdir build
     cd build
-    cmake ..
+    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
     cmake --build .
     sudo make install
     popd
