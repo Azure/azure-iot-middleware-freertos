@@ -2,6 +2,10 @@
 
 ## 1.2.0-beta.1 (Unreleased)
 
+### Other Changes and Improvements
+
+- [[#353]](https://github.com/Azure/azure-iot-middleware-freertos/pull/353) Bumped embedded submodule version to `1.6.0-beta.1`, now tracked from branch `deps/azure-sdk-for-c` of [Azure/azure-iot-sdk](https://github.com/Azure/azure-iot-sdk) (Azure/azure-sdk-for-c is archived).
+
 ## 1.1.0 (2022-11-15)
 
 ### Features Added
