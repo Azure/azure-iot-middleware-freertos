@@ -23,6 +23,7 @@
 #include "threading_alt.h"
 
 #include "azure_iot_jws.h"
+#include "azure/core/az_base64.h"
 #include "azure/core/az_precondition.h"
 /* #include "demo_config.h" */
 #include "FreeRTOSConfig.h"
@@ -180,6 +181,7 @@ static char ucWrongSHAManifestJWS[] = "eyJhbGciOiJSUzI1NiIsInNqd2siOiJleUpoYkdja
                                       "XrGjkKtv3TaDirjTqHhhJyI2cVLBctr4Wv4XITPyZeJt2KcIQZup-KfCRNbM3c3_PXPgvJtOg5BhmUrUKGMqFTl84EIB44B1QqKmuiTdH3bNQxPKBecpC"
                                       "k-O9g03pB-fk1D_3sL1ju364STs87s77DfGK9e0oHbHgfzp4EdgrwRQBvTCWWKG3iT6ByfSH4N0";
 static char ucScratchBuffer[ azureiotjwsSCRATCH_BUFFER_SIZE ];
+static char ucModifiedJWS[ sizeof( ucValidManifestJWS ) ];
 
 static int prvInitMbedTLS( mbedtls_entropy_context * pxEntropyContext,
                            mbedtls_ctr_drbg_context * pxCtrDrgbContext )
@@ -271,6 +273,87 @@ static void prvAssertJWSRejected( const char * pcJWS )
                                                         ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorFailed );
 }
 
+/**
+ * @brief Copies @p pcJWS into ucModifiedJWS with its signature replaced by @p pcSignature.
+ */
+static void prvReplaceJWSSignature( const char * pcJWS,
+                                    const char * pcSignature )
+{
+    size_t xPrefixLength = ( size_t ) ( strrchr( pcJWS, '.' ) - pcJWS ) + 1;
+
+    assert_true( xPrefixLength + strlen( pcSignature ) < sizeof( ucModifiedJWS ) );
+    memcpy( ucModifiedJWS, pcJWS, xPrefixLength );
+    strcpy( ucModifiedJWS + xPrefixLength, pcSignature );
+}
+
+/**
+ * @brief Copies ucValidManifestJWS into ucModifiedJWS with the signature of its "sjwk" replaced by @p pcSignature.
+ */
+static void prvReplaceJWKSignature( const char * pcSignature )
+{
+    char ucHeader[ azureiotjwsJWS_HEADER_SIZE ];
+    const char * pcHeaderEnd = strchr( ucValidManifestJWS, '.' );
+    char * pcJWKLastDot;
+    char * pcPadding;
+    int32_t lLength;
+
+    assert_int_equal( az_base64_url_decode( az_span_create( ( uint8_t * ) ucHeader, sizeof( ucHeader ) - 1 ),
+                                            az_span_create( ( uint8_t * ) ucValidManifestJWS, ( int32_t ) ( pcHeaderEnd - ucValidManifestJWS ) ),
+                                            &lLength ), AZ_OK );
+    ucHeader[ lLength ] = '\0';
+
+    /* "sjwk" is the last member of the header, so its signature follows the last '.'. */
+    pcJWKLastDot = strrchr( ucHeader, '.' );
+    assert_true( ( pcJWKLastDot + 1 - ucHeader ) + strlen( pcSignature ) + 2 < sizeof( ucHeader ) );
+    sprintf( pcJWKLastDot + 1, "%s\"}", pcSignature );
+
+    assert_int_equal( az_base64_encode( az_span_create( ( uint8_t * ) ucModifiedJWS, sizeof( ucModifiedJWS ) - 1 ),
+                                        az_span_create( ( uint8_t * ) ucHeader, ( int32_t ) strlen( ucHeader ) ),
+                                        &lLength ), AZ_OK );
+    ucModifiedJWS[ lLength ] = '\0';
+
+    /* Convert to base64url: replace '+' and '/', drop the '=' padding. */
+    for( char * pcCharacter = ucModifiedJWS; *pcCharacter != '\0'; pcCharacter++ )
+    {
+        if( *pcCharacter == '+' )
+        {
+            *pcCharacter = '-';
+        }
+        else if( *pcCharacter == '/' )
+        {
+            *pcCharacter = '_';
+        }
+    }
+
+    pcPadding = strchr( ucModifiedJWS, '=' );
+
+    if( pcPadding != NULL )
+    {
+        *pcPadding = '\0';
+    }
+
+    assert_true( strlen( ucModifiedJWS ) + strlen( pcHeaderEnd ) < sizeof( ucModifiedJWS ) );
+    strcat( ucModifiedJWS, pcHeaderEnd );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_ShortJWSSignature_Failure( void ** ppvState )
+{
+    prvReplaceJWSSignature( ucValidManifestJWS, "" );
+    prvAssertJWSRejected( ucModifiedJWS );
+
+    prvReplaceJWSSignature( ucValidManifestJWS, "A" );
+    prvAssertJWSRejected( ucModifiedJWS );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_ShortJWKSignature_Failure( void ** ppvState )
+{
+    prvReplaceJWKSignature( "" );
+    prvAssertJWSRejected( ucModifiedJWS );
+
+    prvReplaceJWKSignature( "A" );
+    prvAssertJWSRejected( ucModifiedJWS );
+}
+
 static void testAzureIoTJWS_ManifestAuthenticate_EmptyJWSHeader_Failure( void ** ppvState )
 {
     prvAssertJWSRejected( ".e30.e30" );
@@ -349,6 +432,8 @@ uint32_t ulGetAllTests()
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_OversizedJWKHeader_Failure,      setup ),
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_InvalidBase64JWKPayload_Failure, setup ),
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_InvalidArgument_Failure,         setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_ShortJWSSignature_Failure,       setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_ShortJWKSignature_Failure,       setup ),
     };
 
     return ( uint32_t ) cmocka_run_group_tests_name( "azure_iot_jws_ut", tests, NULL, NULL );
