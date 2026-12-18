@@ -64,11 +64,13 @@ typedef struct AzureIoTJWS_RootKey
  * (`ulUpdateManifestSignatureLength` from #AzureIoTADUUpdateRequest_t).
  * @param[in] xADURootKeys An array of root keys that may be used to verify the payload.
  * @param[in] ulADURootKeysLength The length of the array of root keys.
- * @param[out] pucScratchBuffer Scratch buffer space for calculations. It should be
+ * @param[out] pucScratchBuffer Scratch buffer space for calculations. It must be at least
  * `azureiotjwsSCRATCH_BUFFER_SIZE` in length.
  * @param[in] ulScratchBufferLength The length of \p pucScratchBuffer.
  * @return AzureIoTResult_t The return value of this function.
  * @retval eAzureIoTSuccess if successful.
+ * @retval eAzureIoTErrorInvalidArgument if a pointer is `NULL`, a length is zero or
+ * \p ulScratchBufferLength is less than `azureiotjwsSCRATCH_BUFFER_SIZE`.
  * @retval Otherwise if failed.
  */
 AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,

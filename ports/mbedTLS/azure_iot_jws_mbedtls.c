@@ -31,7 +31,12 @@
         }                                            \
     } while( 0 )
 
-#define azureiotjwsPKCS7_PAYLOAD_OFFSET    19
+#define azureiotjwsPKCS7_PAYLOAD_OFFSET         19
+
+/**
+ * @brief Shortest valid base64url text, as required by az_base64_url_decode().
+ */
+#define azureiotjwsBASE64_URL_MINIMUM_LENGTH    2
 
 static const uint8_t jws_sha256_json_value[] = "sha256";
 static const uint8_t jws_sjwk_json_value[] = "sjwk";
@@ -83,7 +88,11 @@ typedef struct prvJWSValidationContext
     az_span xJWKManifestSpan;
 } prvJWSValidationContext_t;
 
-/* prvSplitJWS takes a JWS payload and returns pointers to its constituent header, payload, and signature parts. */
+/**
+ * @brief Split a JWS into its header, payload and signature parts.
+ *
+ * @note Each part must be at least #azureiotjwsBASE64_URL_MINIMUM_LENGTH characters long.
+ */
 static AzureIoTResult_t prvSplitJWS( uint8_t * pucJWS,
                                      uint32_t ulJWSLength,
                                      uint8_t ** ppucHeader,
@@ -125,8 +134,9 @@ static AzureIoTResult_t prvSplitJWS( uint8_t * pucJWS,
         ulIndex++;
     }
 
-    if( ( ulDotCount != 2 ) || ( pucSecondDot >= ( *ppucHeader + ulJWSLength - 1 ) ) )
+    if( ulDotCount != 2 )
     {
+        AZLogError( ( "[JWS] JWS had fewer '.' than required (2)" ) );
         return eAzureIoTErrorFailed;
     }
 
@@ -135,6 +145,14 @@ static AzureIoTResult_t prvSplitJWS( uint8_t * pucJWS,
     *pulPayloadLength = pucSecondDot - *ppucPayload;
     *ppucSignature = pucSecondDot + 1;
     *pulSignatureLength = *ppucHeader + ulJWSLength - *ppucSignature;
+
+    if( ( *pulHeaderLength < azureiotjwsBASE64_URL_MINIMUM_LENGTH ) ||
+        ( *pulPayloadLength < azureiotjwsBASE64_URL_MINIMUM_LENGTH ) ||
+        ( *pulSignatureLength < azureiotjwsBASE64_URL_MINIMUM_LENGTH ) )
+    {
+        AZLogError( ( "[JWS] JWS part shorter than %i characters", azureiotjwsBASE64_URL_MINIMUM_LENGTH ) );
+        return eAzureIoTErrorFailed;
+    }
 
     return eAzureIoTSuccess;
 }
@@ -609,9 +627,8 @@ static AzureIoTResult_t prvValidateRootKey( prvJWSValidationContext_t * pxManife
 {
     AzureIoTJSONReader_t xJSONReader;
 
-    AzureIoTJSONReader_Init( &xJSONReader, pxManifestContext->ucJWKHeader, pxManifestContext->outJWKHeaderLength );
-
-    if( prvFindRootKeyValue( &xJSONReader, &pxManifestContext->kidSpan ) != eAzureIoTSuccess )
+    if( ( AzureIoTJSONReader_Init( &xJSONReader, pxManifestContext->ucJWKHeader, pxManifestContext->outJWKHeaderLength ) != eAzureIoTSuccess ) ||
+        ( prvFindRootKeyValue( &xJSONReader, &pxManifestContext->kidSpan ) != eAzureIoTSuccess ) )
     {
         AZLogError( ( "Could not find kid in JSON" ) );
         return eAzureIoTErrorFailed;
@@ -652,9 +669,8 @@ static AzureIoTResult_t prvVerifySHAMatch( prvJWSValidationContext_t * pxManifes
         return ulVerificationResult;
     }
 
-    AzureIoTJSONReader_Init( &xJSONReader, pxManifestContext->ucJWSPayload, pxManifestContext->outJWSPayloadLength );
-
-    if( prvFindManifestSHA( &xJSONReader, &pxManifestContext->sha256Span ) != eAzureIoTSuccess )
+    if( ( AzureIoTJSONReader_Init( &xJSONReader, pxManifestContext->ucJWSPayload, pxManifestContext->outJWSPayloadLength ) != eAzureIoTSuccess ) ||
+        ( prvFindManifestSHA( &xJSONReader, &pxManifestContext->sha256Span ) != eAzureIoTSuccess ) )
     {
         AZLogError( ( "Error finding manifest signature SHA" ) );
         return eAzureIoTErrorFailed;
@@ -711,11 +727,23 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
     AzureIoTJSONReader_t xJSONReader;
     prvJWSValidationContext_t xManifestContext = { 0 };
     int32_t lRootKeyIndex;
+    uint8_t * ucPersistentScratchSpaceHead;
+    uint8_t * ucReusableScratchSpaceRoot;
+    uint8_t * ucReusableScratchSpaceHead;
+
+    if( ( pucManifest == NULL ) || ( ulManifestLength == 0 ) ||
+        ( pucJWS == NULL ) || ( ulJWSLength == 0 ) ||
+        ( xADURootKeys == NULL ) || ( ulADURootKeysLength == 0 ) ||
+        ( pucScratchBuffer == NULL ) || ( ulScratchBufferLength < azureiotjwsSCRATCH_BUFFER_SIZE ) )
+    {
+        AZLogError( ( "AzureIoTJWS_ManifestAuthenticate failed: invalid argument" ) );
+        return eAzureIoTErrorInvalidArgument;
+    }
 
     /* Break up scratch buffer for reusable and persistant sections */
-    uint8_t * ucPersistentScratchSpaceHead = pucScratchBuffer;
-    uint8_t * ucReusableScratchSpaceRoot = ucPersistentScratchSpaceHead + azureiotjwsJWS_HEADER_SIZE + azureiotjwsJWK_PAYLOAD_SIZE;
-    uint8_t * ucReusableScratchSpaceHead = ucReusableScratchSpaceRoot;
+    ucPersistentScratchSpaceHead = pucScratchBuffer;
+    ucReusableScratchSpaceRoot = ucPersistentScratchSpaceHead + azureiotjwsJWS_HEADER_SIZE + azureiotjwsJWK_PAYLOAD_SIZE;
+    ucReusableScratchSpaceHead = ucReusableScratchSpaceRoot;
 
     /*------------------- Parse and Decode the JWS Header ------------------------*/
 
@@ -751,9 +779,8 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
     /*------------------- Parse SJWK JSON Payload ------------------------*/
 
     /* The "sjwk" is the signed signing public key */
-    AzureIoTJSONReader_Init( &xJSONReader, xManifestContext.ucJWSHeader, xManifestContext.outJWSHeaderLength );
-
-    if( prvFindSJWKValue( &xJSONReader, &xManifestContext.xJWKManifestSpan ) != eAzureIoTSuccess )
+    if( ( AzureIoTJSONReader_Init( &xJSONReader, xManifestContext.ucJWSHeader, xManifestContext.outJWSHeaderLength ) != eAzureIoTSuccess ) ||
+        ( prvFindSJWKValue( &xJSONReader, &xManifestContext.xJWKManifestSpan ) != eAzureIoTSuccess ) )
     {
         AZLogError( ( "Error finding sjwk value in payload" ) );
         return eAzureIoTErrorFailed;
@@ -780,7 +807,13 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
     xManifestContext.ucJWKSignature = ucReusableScratchSpaceHead;
     ucReusableScratchSpaceHead += azureiotjwsSIGNATURE_SIZE;
 
-    prvBase64DecodeJWK( &xManifestContext );
+    xResult = prvBase64DecodeJWK( &xManifestContext );
+
+    if( xResult != eAzureIoTSuccess )
+    {
+        AZLogError( ( "[JWS] prvBase64DecodeJWK failed" ) );
+        return xResult;
+    }
 
     /*------------------- Parse root key id ------------------------*/
 
@@ -794,9 +827,8 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
 
     /*------------------- Parse necessary pieces for signing key ------------------------*/
 
-    AzureIoTJSONReader_Init( &xJSONReader, xManifestContext.ucJWKPayload, xManifestContext.outJWKPayloadLength );
-
-    if( prvFindKeyParts( &xJSONReader, &xManifestContext.xBase64EncodedNSpan, &xManifestContext.xBase64EncodedESpan, &xManifestContext.xAlgSpan ) != eAzureIoTSuccess )
+    if( ( AzureIoTJSONReader_Init( &xJSONReader, xManifestContext.ucJWKPayload, xManifestContext.outJWKPayloadLength ) != eAzureIoTSuccess ) ||
+        ( prvFindKeyParts( &xJSONReader, &xManifestContext.xBase64EncodedNSpan, &xManifestContext.xBase64EncodedESpan, &xManifestContext.xAlgSpan ) != eAzureIoTSuccess ) )
     {
         AZLogError( ( "Could not find parts for the signing key" ) );
         return eAzureIoTErrorFailed;
