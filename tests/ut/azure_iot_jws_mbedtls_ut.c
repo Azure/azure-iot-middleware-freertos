@@ -23,6 +23,7 @@
 #include "threading_alt.h"
 
 #include "azure_iot_jws.h"
+#include "azure/core/az_precondition.h"
 /* #include "demo_config.h" */
 #include "FreeRTOSConfig.h"
 
@@ -223,9 +224,18 @@ static int prvInitMbedTLS( mbedtls_entropy_context * pxEntropyContext,
     return lMbedtlsError;
 }
 
+/**
+ * @brief Fails the running test instead of spinning when an az_core precondition fails.
+ */
+static void prvPreconditionFailed( void )
+{
+    fail_msg( "az_core precondition failed" );
+}
+
 static int setup( void ** state )
 {
     memset( ucScratchBuffer, 0, sizeof( ucScratchBuffer ) );
+    az_precondition_failed_set_callback( prvPreconditionFailed );
     return 0;
 }
 
@@ -253,6 +263,73 @@ static void testAzureIoTJWS_ManifestAuthenticate_WrongSha_Failure( void ** ppvSt
                                                         ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorFailed );
 }
 
+static void prvAssertJWSRejected( const char * pcJWS )
+{
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        ( uint8_t * ) pcJWS, strlen( pcJWS ),
+                                                        &xADURootKeys[ 0 ], sizeof( xADURootKeys ) / sizeof( xADURootKeys[ 0 ] ),
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorFailed );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_EmptyJWSHeader_Failure( void ** ppvState )
+{
+    prvAssertJWSRejected( ".e30.e30" );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_EmptyJWKHeader_Failure( void ** ppvState )
+{
+    /* sjwk: ".e30.e30" */
+    prvAssertJWSRejected( "eyJhbGciOiJSUzI1NiIsInNqd2siOiIuZTMwLmUzMCJ9.e30.e30" );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_EmptyJWKPayload_Failure( void ** ppvState )
+{
+    /* sjwk: <{"alg":"RS256","kid":"ADU.200702.R"}>..e30 */
+    prvAssertJWSRejected( "eyJhbGciOiJSUzI1NiIsInNqd2siOiJleUpoYkdjaU9pSlNVekkxTmlJc0ltdHBaQ0k2SWtGRVZTNHlNREEzTURJdVVpSjkuLmUzMCJ9.e30.e30" );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_OversizedJWKHeader_Failure( void ** ppvState )
+{
+    /* sjwk header decodes to more than azureiotjwsJWK_HEADER_SIZE bytes. */
+    prvAssertJWSRejected( "eyJhbGciOiJSUzI1NiIsInNqd2siOiJleUpoYkdjaU9pSlNVekkxTmlJc0ltdHBaQ0k2SWtGRVZTNHlNREEzTURJdVVpSXNJbkJoWkNJNkluaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUNKOS5lMzAuZTMwIn0.e30.e30" );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_InvalidBase64JWKPayload_Failure( void ** ppvState )
+{
+    /* sjwk: <{"alg":"RS256","kid":"ADU.200702.R"}>.A.e30 */
+    prvAssertJWSRejected( "eyJhbGciOiJSUzI1NiIsInNqd2siOiJleUpoYkdjaU9pSlNVekkxTmlJc0ltdHBaQ0k2SWtGRVZTNHlNREEzTURJdVVpSjkuQS5lMzAifQ.e30.e30" );
+}
+
+static void testAzureIoTJWS_ManifestAuthenticate_InvalidArgument_Failure( void ** ppvState )
+{
+    uint32_t ulRootKeysLength = sizeof( xADURootKeys ) / sizeof( xADURootKeys[ 0 ] );
+
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( NULL, strlen( ucValidManifest ),
+                                                        ucValidManifestJWS, strlen( ucValidManifestJWS ),
+                                                        &xADURootKeys[ 0 ], ulRootKeysLength,
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorInvalidArgument );
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        NULL, strlen( ucValidManifestJWS ),
+                                                        &xADURootKeys[ 0 ], ulRootKeysLength,
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorInvalidArgument );
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        ucValidManifestJWS, strlen( ucValidManifestJWS ),
+                                                        NULL, ulRootKeysLength,
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorInvalidArgument );
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        ucValidManifestJWS, strlen( ucValidManifestJWS ),
+                                                        &xADURootKeys[ 0 ], 0,
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) ), eAzureIoTErrorInvalidArgument );
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        ucValidManifestJWS, strlen( ucValidManifestJWS ),
+                                                        &xADURootKeys[ 0 ], ulRootKeysLength,
+                                                        NULL, sizeof( ucScratchBuffer ) ), eAzureIoTErrorInvalidArgument );
+    assert_int_equal( AzureIoTJWS_ManifestAuthenticate( ucValidManifest, strlen( ucValidManifest ),
+                                                        ucValidManifestJWS, strlen( ucValidManifestJWS ),
+                                                        &xADURootKeys[ 0 ], ulRootKeysLength,
+                                                        ucScratchBuffer, sizeof( ucScratchBuffer ) - 1 ), eAzureIoTErrorInvalidArgument );
+}
+
 uint32_t ulGetAllTests()
 {
     if( prvInitMbedTLS( &xEntropyContext, &xCtrDrgbContext ) != 0 )
@@ -263,9 +340,15 @@ uint32_t ulGetAllTests()
 
     const struct CMUnitTest tests[] =
     {
-        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_Success,          setup ),
-        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_Failure,          setup ),
-        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_WrongSha_Failure, setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_Success,                         setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_Failure,                         setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_WrongSha_Failure,                setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_EmptyJWSHeader_Failure,          setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_EmptyJWKHeader_Failure,          setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_EmptyJWKPayload_Failure,         setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_OversizedJWKHeader_Failure,      setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_InvalidBase64JWKPayload_Failure, setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_InvalidArgument_Failure,         setup ),
     };
 
     return ( uint32_t ) cmocka_run_group_tests_name( "azure_iot_jws_ut", tests, NULL, NULL );
