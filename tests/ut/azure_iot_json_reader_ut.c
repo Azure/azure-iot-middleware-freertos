@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <setjmp.h>
 
 #include <cmocka.h>
@@ -484,6 +485,26 @@ static void testAzureIoTJSONReader_GetTokenDouble_Success( void ** ppvState )
     assert_int_equal( xValue, 42.42 );
 }
 
+static void testAzureIoTJSONReader_GetTokenDouble_TooLong_Failure( void ** ppvState )
+{
+    AzureIoTJSONReader_t xReader;
+    double xValue;
+    /* "[" + 100 digits + "]": a valid JSON number over the 99-character double limit. */
+    uint8_t ucJSON[ 103 ];
+
+    ucJSON[ 0 ] = '[';
+    memset( &ucJSON[ 1 ], '1', 100 );
+    ucJSON[ 101 ] = ']';
+    ucJSON[ 102 ] = '\0';
+
+    assert_int_equal( AzureIoTJSONReader_Init( &xReader, ucJSON, sizeof( ucJSON ) - 1 ),
+                      eAzureIoTSuccess );
+    assert_int_equal( AzureIoTJSONReader_NextToken( &xReader ), eAzureIoTSuccess );
+    assert_int_equal( AzureIoTJSONReader_NextToken( &xReader ), eAzureIoTSuccess );
+    assert_int_equal( AzureIoTJSONReader_GetTokenDouble( &xReader, &xValue ),
+                      eAzureIoTErrorUnexpectedChar );
+}
+
 static void testAzureIoTJSONReader_GetTokenString_Failure( void ** ppvState )
 {
     AzureIoTJSONReader_t xReader;
@@ -734,6 +755,7 @@ uint32_t ulGetAllTests()
         cmocka_unit_test( testAzureIoTJSONReader_GetTokenInt32_Success ),
         cmocka_unit_test( testAzureIoTJSONReader_GetTokenDouble_Failure ),
         cmocka_unit_test( testAzureIoTJSONReader_GetTokenDouble_Success ),
+        cmocka_unit_test( testAzureIoTJSONReader_GetTokenDouble_TooLong_Failure ),
         cmocka_unit_test( testAzureIoTJSONReader_GetTokenString_Failure ),
         cmocka_unit_test( testAzureIoTJSONReader_GetTokenString_Success ),
         cmocka_unit_test( testAzureIoTJSONReader_TokenIsTextEqual_Failure ),
