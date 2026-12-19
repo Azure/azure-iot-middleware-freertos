@@ -181,7 +181,7 @@ static char ucWrongSHAManifestJWS[] = "eyJhbGciOiJSUzI1NiIsInNqd2siOiJleUpoYkdja
                                       "XrGjkKtv3TaDirjTqHhhJyI2cVLBctr4Wv4XITPyZeJt2KcIQZup-KfCRNbM3c3_PXPgvJtOg5BhmUrUKGMqFTl84EIB44B1QqKmuiTdH3bNQxPKBecpC"
                                       "k-O9g03pB-fk1D_3sL1ju364STs87s77DfGK9e0oHbHgfzp4EdgrwRQBvTCWWKG3iT6ByfSH4N0";
 static char ucScratchBuffer[ azureiotjwsSCRATCH_BUFFER_SIZE ];
-static char ucModifiedJWS[ sizeof( ucValidManifestJWS ) ];
+static char ucModifiedJWS[ sizeof( ucValidManifestJWS ) + 4 ];
 
 static int prvInitMbedTLS( mbedtls_entropy_context * pxEntropyContext,
                            mbedtls_ctr_drbg_context * pxCtrDrgbContext )
@@ -354,6 +354,13 @@ static void testAzureIoTJWS_ManifestAuthenticate_ShortJWKSignature_Failure( void
     prvAssertJWSRejected( ucModifiedJWS );
 }
 
+static void testAzureIoTJWS_ManifestAuthenticate_SignatureLongerThanKey_Failure( void ** ppvState )
+{
+    /* A valid signature followed by three extra bytes. */
+    sprintf( ucModifiedJWS, "%sAAAA", ucValidManifestJWS );
+    prvAssertJWSRejected( ucModifiedJWS );
+}
+
 static void testAzureIoTJWS_ManifestAuthenticate_EmptyJWSHeader_Failure( void ** ppvState )
 {
     prvAssertJWSRejected( ".e30.e30" );
@@ -434,6 +441,7 @@ uint32_t ulGetAllTests()
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_InvalidArgument_Failure,         setup ),
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_ShortJWSSignature_Failure,       setup ),
         cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_ShortJWKSignature_Failure,       setup ),
+        cmocka_unit_test_setup( testAzureIoTJWS_ManifestAuthenticate_SignatureLongerThanKey_Failure,  setup ),
     };
 
     return ( uint32_t ) cmocka_run_group_tests_name( "azure_iot_jws_ut", tests, NULL, NULL );
