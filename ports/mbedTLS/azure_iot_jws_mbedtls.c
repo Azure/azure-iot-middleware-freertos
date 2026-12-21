@@ -53,7 +53,6 @@ typedef struct prvJWSValidationContext
     uint8_t * ucJWKHeader;
     uint8_t * ucJWKPayload;
     uint8_t * ucJWKSignature;
-    uint8_t * ucScratchCalculationBuffer;
     uint8_t * ucJWSPayload;
     uint8_t * ucJWSSignature;
     uint8_t * ucSigningKeyN;
@@ -190,14 +189,11 @@ static AzureIoTResult_t prvJWS_SHA256Calculate( const uint8_t * pucInput,
  * @param pucInput The input over which the RS256 will be verified.
  * @param ulInputLength The length of \p pucInput.
  * @param pucSignature The encrypted signature which will be decrypted by \p pucN and \p pucE.
- * @param ulSignatureLength The length of \p pucSignature.
+ * @param ulSignatureLength The length of \p pucSignature. Must equal the length of the key modulus \p pucN.
  * @param pucN The key's modulus which is used to decrypt \p signature.
  * @param ulNLength The length of \p pucN.
  * @param pucE The exponent used for the key.
  * @param ulELength The length of \p pucE.
- * @param pucBuffer The buffer used as scratch space to make the calculations. It should be at least
- * `azureiotjwsSHA256_SIZE` in size.
- * @param ulBufferLength The length of \p pucBuffer.
  * @return uint32_t The result of the operation.
  * @retval 0 if successful.
  * @retval Non-0 if not successful.
@@ -209,19 +205,12 @@ static AzureIoTResult_t prvJWS_RS256Verify( uint8_t * pucInput,
                                             uint8_t * pucN,
                                             uint32_t ulNLength,
                                             uint8_t * pucE,
-                                            uint32_t ulELength,
-                                            uint8_t * pucBuffer,
-                                            uint32_t ulBufferLength )
+                                            uint32_t ulELength )
 {
     AzureIoTResult_t xResult;
     int32_t lMbedTLSResult;
     mbedtls_rsa_context ctx;
-
-    if( ulBufferLength < azureiotjwsSHA_CALCULATION_SCRATCH_SIZE )
-    {
-        AZLogError( ( "[JWS] Buffer Not Large Enough" ) );
-        return eAzureIoTErrorOutOfMemory;
-    }
+    uint8_t ucInputSHA256[ azureiotjwsSHA256_SIZE ];
 
     /* The signature is encrypted using the input key. We need to decrypt the */
     /* signature which gives us the SHA256 inside a PKCS7 structure. We then compare */
@@ -264,20 +253,30 @@ static AzureIoTResult_t prvJWS_RS256Verify( uint8_t * pucInput,
         return eAzureIoTErrorFailed;
     }
 
+    /* mbedtls_rsa_pkcs1_verify() reads exactly the modulus length from pucSignature. */
+    if( ulSignatureLength != mbedtls_rsa_get_len( &ctx ) )
+    {
+        AZLogError( ( "[JWS] Signature length %i does not match key length %i",
+                      ( int16_t ) ulSignatureLength, ( int16_t ) mbedtls_rsa_get_len( &ctx ) ) );
+        mbedtls_rsa_free( &ctx );
+        return eAzureIoTErrorFailed;
+    }
+
     /* RSA */
     xResult = prvJWS_SHA256Calculate( pucInput, ulInputLength,
-                                      pucBuffer );
+                                      ucInputSHA256 );
 
     if( xResult != eAzureIoTSuccess )
     {
         AZLogError( ( "[JWS] prvJWS_SHA256Calculate failed" ) );
+        mbedtls_rsa_free( &ctx );
         return xResult;
     }
 
     #if MBEDTLS_VERSION_NUMBER >= 0x03000000
-        lMbedTLSResult = mbedtls_rsa_pkcs1_verify( &ctx, MBEDTLS_MD_SHA256, azureiotjwsSHA256_SIZE, pucBuffer, pucSignature );
+        lMbedTLSResult = mbedtls_rsa_pkcs1_verify( &ctx, MBEDTLS_MD_SHA256, azureiotjwsSHA256_SIZE, ucInputSHA256, pucSignature );
     #else
-        lMbedTLSResult = mbedtls_rsa_pkcs1_verify( &ctx, NULL, NULL, MBEDTLS_RSA_PUBLIC, MBEDTLS_MD_SHA256, azureiotjwsSHA256_SIZE, pucBuffer, pucSignature );
+        lMbedTLSResult = mbedtls_rsa_pkcs1_verify( &ctx, NULL, NULL, MBEDTLS_RSA_PUBLIC, MBEDTLS_MD_SHA256, azureiotjwsSHA256_SIZE, ucInputSHA256, pucSignature );
     #endif
 
     if( lMbedTLSResult != 0 )
@@ -836,13 +835,10 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
 
     /*------------------- Verify the signature ------------------------*/
 
-    xManifestContext.ucScratchCalculationBuffer = ucReusableScratchSpaceHead;
-    ucReusableScratchSpaceHead += azureiotjwsSHA_CALCULATION_SCRATCH_SIZE;
     xResult = prvJWS_RS256Verify( xManifestContext.pucJWKBase64EncodedHeader, xManifestContext.ulJWKBase64EncodedHeaderLength + xManifestContext.ulJWKBase64EncodedPayloadLength + 1,
                                   xManifestContext.ucJWKSignature, xManifestContext.outJWKSignatureLength,
                                   ( uint8_t * ) xADURootKeys[ lRootKeyIndex ].pucRootKeyN, xADURootKeys[ lRootKeyIndex ].ulRootKeyNLength,
-                                  ( uint8_t * ) xADURootKeys[ lRootKeyIndex ].pucRootKeyExponent, xADURootKeys[ lRootKeyIndex ].ulRootKeyExponentLength,
-                                  xManifestContext.ucScratchCalculationBuffer, azureiotjwsSHA_CALCULATION_SCRATCH_SIZE );
+                                  ( uint8_t * ) xADURootKeys[ lRootKeyIndex ].pucRootKeyExponent, xADURootKeys[ lRootKeyIndex ].ulRootKeyExponentLength );
 
     if( xResult != eAzureIoTSuccess )
     {
@@ -898,8 +894,7 @@ AzureIoTResult_t AzureIoTJWS_ManifestAuthenticate( const uint8_t * pucManifest,
     xResult = prvJWS_RS256Verify( xManifestContext.pucBase64EncodedHeader, xManifestContext.ulBase64EncodedHeaderLength + xManifestContext.ulBase64EncodedPayloadLength + 1,
                                   xManifestContext.ucJWSSignature, xManifestContext.outJWSSignatureLength,
                                   xManifestContext.ucSigningKeyN, xManifestContext.outSigningKeyNLength,
-                                  xManifestContext.ucSigningKeyE, xManifestContext.outSigningKeyELength,
-                                  xManifestContext.ucScratchCalculationBuffer, azureiotjwsSHA_CALCULATION_SCRATCH_SIZE );
+                                  xManifestContext.ucSigningKeyE, xManifestContext.outSigningKeyELength );
 
     if( xResult != eAzureIoTSuccess )
     {
